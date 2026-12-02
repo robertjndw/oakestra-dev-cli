@@ -4,34 +4,52 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"oak-dev/internal/components"
 	"oak-dev/internal/config"
 )
 
-// FixProto generates proto/*_pb2.py inside the host oakestra checkout, running
-// grpc_tools in a throwaway container so no host Python setup is needed. This
-// mirrors exactly what each service's Dockerfile does at build time.
+// FixProto generates each component's ProtoFile stubs inside the host
+// oakestra checkout, running grpc_tools in a throwaway container so no host
+// Python setup is needed.
+//
+// grpcio-tools is pinned to the version in the checkout's uv.lock. The
+// generated stubs check the protobuf and grpc runtime versions on import, so
+// stubs from a newer grpcio-tools than the image's own runtime would fail to
+// load in a live container.
 //
 // Note this writes into $OAKESTRA_REPO, a different repo from the one oak-dev
 // lives in, which is why it announces the path.
 func FixProto(cfg *config.Config) error {
-	const script = "pip install --quiet --no-cache-dir grpcio-tools && " +
-		"python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. proto/clusterRegistration.proto"
+	const script = `pip install -q --no-cache-dir $1 2>/dev/null && ` +
+		`python -B -m grpc_tools.protoc -Isrc --python_out=src --pyi_out=src --grpc_python_out=src "$2" && ` +
+		`chown --reference="$2" "${2%.proto}"_pb2*`
+	tools := "grpcio-tools"
+	if v, err := lockedVersion(filepath.Join(cfg.OakestraRepo, "uv.lock"), "grpcio-tools"); err == nil {
+		tools += "==" + v
+	} else {
+		fmt.Printf("    warning: %v - installing the latest grpcio-tools, whose stubs may "+
+			"not import on the images' protobuf/grpc runtime\n", err)
+	}
 
 	for _, c := range components.All() {
-		if !c.NeedsProtoStubs {
+		if c.ProtoFile == "" {
 			continue
 		}
 		dir := cfg.SourceDir(c)
 		if _, err := os.Stat(dir); err != nil {
 			return fmt.Errorf("%s does not exist - is OAKESTRA_REPO right?", dir)
 		}
-		fmt.Printf("    generating protobuf stubs in %s\n", dir)
+		if _, err := os.Stat(filepath.Join(dir, c.ProtoFile)); err != nil {
+			return fmt.Errorf("%s not found in %s - does the oakestra checkout predate the uv src/ layout?",
+				c.ProtoFile, dir)
+		}
+		fmt.Printf("    generating protobuf stubs for %s in %s (%s)\n", c.ProtoFile, dir, tools)
 		cmd := exec.Command("docker", "run", "--rm",
 			"-v", dir+":/src", "-w", "/src",
-			"python:3.10-slim-bookworm", "bash", "-c", script)
+			"python:3.10-slim-bookworm", "bash", "-c", script, "bash", tools, c.ProtoFile)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -39,6 +57,32 @@ func FixProto(cfg *config.Config) error {
 		}
 	}
 	return nil
+}
+
+// lockedVersion returns the version uv.lock pins for the named package. It
+// reads just the `name = "..."` line of each [[package]] entry and the
+// `version = "..."` line that follows it, which is all FixProto needs.
+func lockedVersion(lockFile, pkg string) (string, error) {
+	data, err := os.ReadFile(lockFile)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", lockFile, err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != fmt.Sprintf("name = %q", pkg) {
+			continue
+		}
+		for _, next := range lines[i+1:] {
+			next = strings.TrimSpace(next)
+			if next == "" || strings.HasPrefix(next, "[") {
+				break
+			}
+			if v, ok := strings.CutPrefix(next, "version = "); ok {
+				return strings.Trim(v, `"`), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s not pinned in %s", pkg, lockFile)
 }
 
 // FixOakConfig points the real `oak` CLI (oakestra-cli) at this local stack,

@@ -122,13 +122,16 @@ type Component struct {
 	// can't do anything useful for it and errors instead of shelling out to a
 	// `docker compose build` that would fail confusingly.
 	PrebuiltImage bool
-	// NeedsProtoStubs marks a component whose Dockerfile generates
-	// proto/*_pb2.py at image build time. The generated files are gitignored
-	// upstream, so a live bind-mount of the source tree without them
-	// import-errors on startup - doctor.FixProto generates them ahead of time
-	// for every component with this set.
-	NeedsProtoStubs bool
-	Targets         []Target
+	// ProtoFile is the .proto file, relative to SourcePath, whose Python
+	// stubs this component's Dockerfile generates at image build time. It
+	// must sit under src/: it is compiled with -Isrc like the Dockerfile and
+	// oakestra's scripts/generate_protos.py, so the stubs land next to it as
+	// <name>_pb2.py, <name>_pb2.pyi and <name>_pb2_grpc.py. The generated
+	// files are gitignored upstream, so a live bind-mount of the source tree
+	// without them import-errors on startup - doctor.FixProto generates them
+	// ahead of time for every component with this set. Empty means none.
+	ProtoFile string
+	Targets   []Target
 }
 
 // NodeEngine needs two binaries (the CLI used only for config, and the
@@ -143,12 +146,12 @@ const NetManagerName = "netmanager"
 
 var registry = []Component{
 	{
-		Name:            "system_manager",
-		Aliases:         []string{"sm"},
-		Kind:            KindPython,
-		Repo:            RepoOakestra,
-		SourcePath:      "root_orchestrator/system-manager-python",
-		NeedsProtoStubs: true,
+		Name:       "system_manager",
+		Aliases:    []string{"sm"},
+		Kind:       KindPython,
+		Repo:       RepoOakestra,
+		SourcePath: "root_orchestrator/system-manager-python",
+		ProtoFile:  "src/system_manager/proto/cluster_registration.proto",
 		Targets: []Target{{
 			Stack: StackRoot, Container: "system_manager",
 			Module: "system_manager:app", Port: 10000,
@@ -183,12 +186,12 @@ var registry = []Component{
 		}},
 	},
 	{
-		Name:            "cluster_manager",
-		Aliases:         []string{"cm"},
-		Kind:            KindPython,
-		Repo:            RepoOakestra,
-		SourcePath:      "cluster_orchestrator/cluster-manager",
-		NeedsProtoStubs: true,
+		Name:       "cluster_manager",
+		Aliases:    []string{"cm"},
+		Kind:       KindPython,
+		Repo:       RepoOakestra,
+		SourcePath: "cluster_orchestrator/cluster-manager",
+		ProtoFile:  "src/cluster_manager/proto/cluster_registration.proto",
 		Targets: []Target{{
 			Stack: StackCluster, Container: "cluster_manager",
 			Module: "cluster_manager:app", Port: 10100,

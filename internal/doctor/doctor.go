@@ -192,10 +192,12 @@ func checkArch(cfg *config.Config) (bool, string, string) {
 func checkProto(cfg *config.Config) (bool, string, string) {
 	var missing []string
 	for _, c := range components.All() {
-		if !c.NeedsProtoStubs {
+		if c.ProtoFile == "" {
 			continue
 		}
-		t := filepath.Join(cfg.SourceDir(c), "proto", "clusterRegistration_pb2.py")
+		// FixProto writes <name>_pb2.py next to the .proto (see components.Component.ProtoFile).
+		stub := strings.TrimSuffix(c.ProtoFile, ".proto") + "_pb2.py"
+		t := filepath.Join(cfg.SourceDir(c), stub)
 		if _, err := os.Stat(t); err != nil {
 			missing = append(missing, t)
 		}
