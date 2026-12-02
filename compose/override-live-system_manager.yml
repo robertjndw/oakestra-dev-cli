@@ -1,13 +1,17 @@
-# Phase 1a live-mount: bind-mount the host system-manager-python checkout over
-# the baked-in copy and let gunicorn reload on save. Because gunicorn and
-# `python x.py` both put cwd on sys.path, pointing working_dir at the mount
-# shadows /system_manager.py etc. while pip deps and the LIB_BRANCH libs still
-# come from the image. proto/*_pb2.py must exist in the host checkout first -
-# run `oak-dev protoc` (see CLAUDE.md: they are gitignored upstream and
-# normally only generated at image build time).
+# Phase 1a live-mount: bind-mount the host checkout's src/ over the copy baked
+# into the image and let gunicorn reload on save. Since the uv migration the
+# code is the package src/system_manager/ and the app is system_manager.main:app.
+# gunicorn puts its cwd first on sys.path, so pointing working_dir at the mount
+# shadows the non-editable copy uv installed into the image's venv, while
+# third-party deps and the workspace libraries still come from the image.
+# src/system_manager/proto/*_pb2.py must exist in the host checkout first - they
+# are gitignored upstream and normally only generated at image build time.
 services:
   system_manager:
     working_dir: /src
     volumes:
-      - ${OAKESTRA_REPO}/root_orchestrator/system-manager-python:/src
-    command: gunicorn --reload --bind [::]:10000 system_manager:app
+      - ${OAKESTRA_REPO}/root_orchestrator/system-manager-python/src:/src
+    command: >-
+      gunicorn --reload --bind [::]:10000
+      --logger-class oakestra_logging.gunicorn.StructuredGunicornLogger
+      system_manager.main:app
