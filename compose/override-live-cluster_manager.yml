@@ -4,5 +4,8 @@ services:
   cluster_manager:
     working_dir: /src
     volumes:
-      - ${OAKESTRA_REPO}/cluster_orchestrator/cluster-manager:/src
-    command: gunicorn --reload --bind [::]:10100 cluster_manager:app
+      - ${OAKESTRA_REPO}/cluster_orchestrator/cluster-manager/src:/src
+    command: >-
+      gunicorn --reload --bind [::]:10100
+      --logger-class oakestra_logging.gunicorn.StructuredGunicornLogger
+      cluster_manager.main:app
